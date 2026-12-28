@@ -1,0 +1,107 @@
+@page "/usage"
+@rendermode InteractiveServer
+@attribute [Authorize]
+@inject Caller Who
+@inject Accounts Accts
+@inject IUsageStore Store
+
+<PageTitle>Usage · Tollgate</PageTitle>
+<h1>Usage</h1>
+
+<div class="tg-row">
+    <Button Variant="ButtonVariant.Secondary" Small="true" Label="Previous month" OnClick="() => MoveAsync(-1)">‹ Previous</Button>
+    <strong class="tg-big">@_period</strong>
+    <Button Variant="ButtonVariant.Secondary" Small="true" Label="Next month" Disabled="@(_period.CompareTo(Accts.CurrentPeriod) >= 0)" OnClick="() => MoveAsync(1)">Next ›</Button>
+</div>
+
+@if (_usage is null || _plan is null)
+{
+    <p class="tg-muted">Loading…</p>
+}
+else
+{
+    <div class="tg-grid-3">
+        <section class="tg-card"><h2>Calls</h2><p class="tg-big">@_usage.Calls.ToString("N0")</p></section>
+        <section class="tg-card">
+            <h2>Monthly limit</h2>
+            <p class="tg-big">@_plan.HardCapCalls.ToString("N0")</p>
+            <progress value="@_usage.Calls" max="@_plan.HardCapCalls" aria-label="Share of the monthly limit used"></progress>
+        </section>
+        <section class="tg-card">
+            <h2>Late calls</h2>
+            <p class="tg-big">@_usage.LateCalls.ToString("N0")</p>
+            <p class="tg-muted">Arrived after this month's invoice. They are billed on the next one.</p>
+        </section>
+    </div>
+
+    <section class="tg-card">
+        <h2>Calls per day</h2>
+        <BarChart Bars="_days" Title="@($"Calls per day in {_period}")"
+                  Description="@($"{_usage.Calls:N0} calls in total, busiest day {(_days.Count == 0 ? 0 : _days.Max(d => d.Value)):N0}.")" />
+    </section>
+
+    <div class="tg-grid-2">
+        <section class="tg-card">
+            <h2>By endpoint</h2>
+            @Table(_usage.ByRoute)
+        </section>
+        <section class="tg-card">
+            <h2>By key</h2>
+            @Table(_usage.ByKey)
+        </section>
+    </div>
+}
+
+@code {
+    private BillingPeriod _period;
+    private MonthlyUsage? _usage;
+    private Plan? _plan;
+    private List<BarChart.Bar> _days = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        _period = Accts.CurrentPeriod;
+        await LoadAsync();
+    }
+
+    private Task MoveAsync(int months)
+    {
+        _period = months < 0 ? _period.Previous : _period.Next;
+        return LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var tenant = await Who.TenantAsync();
+        _plan = (await Accts.GetAsync(tenant)).PlanFor(_period);
+        _usage = await Store.GetMonthAsync(tenant, _period) ?? new MonthlyUsage { Period = _period.Id, TenantId = tenant };
+
+        // One bar for every day of the month, so a quiet day shows as a gap and not as a missing label.
+        var days = DateTime.DaysInMonth(_period.Year, _period.Month);
+        _days = Enumerable.Range(1, days)
+            .Select(d => new BarChart.Bar(d.ToString(), _usage.ByDay.GetValueOrDefault($"{_period.Id}-{d:00}")))
+            .ToList();
+    }
+
+    private static RenderFragment Table(IReadOnlyDictionary<string, decimal> rows) => __b =>
+    {
+        if (rows.Count == 0)
+        {
+            __b.AddMarkupContent(0, "<p class=\"tg-muted\">Nothing yet.</p>");
+            return;
+        }
+        var i = 0;
+        __b.OpenElement(i++, "table");
+        __b.AddAttribute(i++, "class", "tg-table");
+        __b.OpenElement(i++, "tbody");
+        foreach (var (name, calls) in rows.OrderByDescending(r => r.Value))
+        {
+            __b.OpenElement(i++, "tr");
+            __b.OpenElement(i++, "td"); __b.AddContent(i++, name); __b.CloseElement();
+            __b.OpenElement(i++, "td"); __b.AddAttribute(i++, "class", "tg-num"); __b.AddContent(i++, calls.ToString("N0")); __b.CloseElement();
+            __b.CloseElement();
+        }
+        __b.CloseElement();
+        __b.CloseElement();
+    };
+}

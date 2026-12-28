@@ -1,0 +1,82 @@
+@page "/login"
+@layout PlainLayout
+@inject Passport.IAuthenticationService Auth
+@inject Bedrock.ITenantContextAccessor Tenants
+@inject Passport.IPrincipalService Principals
+@inject NavigationManager Nav
+
+<PageTitle>Sign in · Tollgate</PageTitle>
+
+<section class="tg-card tg-narrow">
+    <h1>Sign in</h1>
+
+    @if (_error is not null)
+    {
+        <Alert Tone="Tone.Negative">@_error</Alert>
+    }
+
+    <EditForm Model="Input" FormName="login" OnValidSubmit="SignInAsync" method="post">
+        <AntiforgeryToken />
+        <Field Id="tenant" Label="Company id" Hint="The id shown when you signed up, for example acme-labs.">
+            <InputText id="tenant" @bind-Value="Input.Tenant" autocomplete="organization" />
+        </Field>
+        <Field Id="email" Label="Email">
+            <InputText id="email" type="email" @bind-Value="Input.Email" autocomplete="username" />
+        </Field>
+        <Field Id="password" Label="Password">
+            <InputText id="password" type="password" @bind-Value="Input.Password" autocomplete="current-password" />
+        </Field>
+        <Button Type="submit" Variant="ButtonVariant.Primary" IconName="check">Sign in</Button>
+    </EditForm>
+
+    <p class="tg-muted">New here? <a href="/signup">Create an account</a>.</p>
+    @if (Demo.Value.Enabled)
+    {
+        <p class="tg-muted">Local demo: company id <code>demo</code>, email <code>demo@tollgate.local</code>, password <code>demo-password-1234</code>.</p>
+    }
+</section>
+
+@code {
+    [CascadingParameter] private HttpContext? Http { get; set; }
+    [SupplyParameterFromQuery] private string? ReturnUrl { get; set; }
+    [SupplyParameterFromForm] private LoginInput Input { get; set; } = new();
+    [Inject] private Microsoft.Extensions.Options.IOptions<DemoOptions> Demo { get; set; } = default!;
+
+    private string? _error;
+
+    private async Task SignInAsync()
+    {
+        if (Http is null) return;
+        var tenant = Input.Tenant.Trim().ToLowerInvariant();
+
+        var result = await Auth.AuthenticateAsync(new Passport.PasswordAuthRequest(tenant, Input.Email.Trim(), Input.Password), Http.RequestAborted);
+        switch (result)
+        {
+            case Passport.AuthSuccess ok:
+                string name;
+                using (Tenants.Use(ok.TenantId))
+                    name = (await Principals.GetAsync(ok.PrincipalId, Http.RequestAborted))?.DisplayName ?? Input.Email;
+                await Http.SignInAsync(WebComposition.CookieScheme, AccountOnboarding.PrincipalFor(ok.TenantId, ok.PrincipalId, name));
+                Nav.NavigateTo(SafeReturn(ReturnUrl), forceLoad: true);
+                break;
+            case Passport.AuthMfaRequired:
+                _error = "This account needs a second factor, which this template's sign-in page does not implement yet.";
+                break;
+            default:
+                // One message for every failure, so the form cannot be used to find out which tenants or emails exist.
+                _error = "That company id, email and password do not match.";
+                break;
+        }
+    }
+
+    /// <summary>Only local paths: a sign-in link must not be able to send someone to another site.</summary>
+    internal static string SafeReturn(string? url) =>
+        !string.IsNullOrEmpty(url) && url.StartsWith('/') && !url.StartsWith("//") && !url.StartsWith("/\\") ? url : "/";
+
+    private sealed class LoginInput
+    {
+        public string Tenant { get; set; } = "";
+        public string Email { get; set; } = "";
+        public string Password { get; set; } = "";
+    }
+}

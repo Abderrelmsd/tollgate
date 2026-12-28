@@ -1,0 +1,64 @@
+@page "/plans"
+@rendermode InteractiveServer
+@attribute [Authorize]
+@inject Caller Who
+@inject Accounts Accts
+
+<PageTitle>Plans · Tollgate</PageTitle>
+<h1>Plans</h1>
+<p class="tg-muted">A plan sets your rate limit, your monthly quota and your price. A change you make here starts on the first day of next month.</p>
+
+@if (_error is not null)
+{
+    <Alert Tone="Tone.Negative">@_error</Alert>
+}
+@if (_account is not null && _account.ScheduledPlanId is not null)
+{
+    <Alert Tone="Tone.Info">Switching to <strong>@Plans.Require(_account.ScheduledPlanId).Name</strong> from @_account.ScheduledFrom.</Alert>
+}
+
+@if (_account is not null)
+{
+    <div class="tg-grid-3">
+        @foreach (var plan in Plans.All)
+        {
+            var current = string.Equals(plan.Id, _account.PlanId, StringComparison.OrdinalIgnoreCase);
+            var scheduled = string.Equals(plan.Id, _account.ScheduledPlanId, StringComparison.OrdinalIgnoreCase);
+            <section class="tg-card @(current ? "tg-current" : "")" aria-labelledby="plan-@plan.Id">
+                <h2 id="plan-@plan.Id">@plan.Name @if (current) { <Badge Tone="Tone.Positive">Current</Badge> } @if (scheduled) { <Badge Tone="Tone.Info">From @_account.ScheduledFrom</Badge> }</h2>
+                <p class="tg-big">@(plan.MonthlyFeeCents / 100m) EUR <span class="tg-muted">/ month</span></p>
+                <ul class="tg-list">
+                    <li>@plan.RequestsPerMinute calls a minute (bursts of @plan.Burst)</li>
+                    <li>@plan.IncludedCalls.ToString("N0") calls included</li>
+                    <li>Hard limit @plan.HardCapCalls.ToString("N0") calls a month</li>
+                    <li>@(plan.OverageCentsPerThousand == 0 ? "No extra calls" : $"Extra calls {plan.OverageCentsPerThousand / 100m:0.00} EUR per 1,000")</li>
+                </ul>
+                @if (!current && !scheduled)
+                {
+                    <Button Variant="ButtonVariant.Primary" Busy="_busy" Label="@($"Switch to {plan.Name} next month")" OnClick="() => ChangeAsync(plan.Id)">Switch from next month</Button>
+                }
+                else if (scheduled)
+                {
+                    <Button Variant="ButtonVariant.Ghost" Busy="_busy" OnClick="() => ChangeAsync(_account.PlanId)">Keep @Plans.Require(_account.PlanId).Name</Button>
+                }
+            </section>
+        }
+    </div>
+}
+
+@code {
+    private Core.Accounts.TenantAccount? _account;
+    private string? _error;
+    private bool _busy;
+
+    protected override async Task OnInitializedAsync() => _account = await Accts.GetAsync(await Who.TenantAsync());
+
+    private async Task ChangeAsync(string planId)
+    {
+        _busy = true;
+        _error = null;
+        try { _account = await Accts.ChangePlanAsync(await Who.TenantAsync(), planId); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { _error = ex.Message; }
+        finally { _busy = false; }
+    }
+}

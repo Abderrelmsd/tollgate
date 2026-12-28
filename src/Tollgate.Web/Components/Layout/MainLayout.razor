@@ -1,0 +1,25 @@
+@inherits LayoutComponentBase
+@inject Caller Who
+
+<div class="tg-shell">
+    <aside class="tg-nav" aria-label="Main">
+        <a class="tg-brand" href="/"><Icon Name="chart" Size="22" /> <span>Tollgate</span></a>
+        <nav>
+            <NavLink href="/" Match="NavLinkMatch.All"><Icon Name="home" /> Overview</NavLink>
+            <NavLink href="/keys"><Icon Name="key" /> API keys</NavLink>
+            <NavLink href="/usage"><Icon Name="chart" /> Usage</NavLink>
+            <NavLink href="/plans"><Icon Name="star" /> Plans</NavLink>
+            <NavLink href="/invoices"><Icon Name="receipt" /> Invoices</NavLink>
+        </nav>
+        <AuthorizeView>
+            <Authorized>
+                <form method="post" action="/auth/logout" class="tg-signout">
+                    <AntiforgeryToken />
+                    <span class="tg-who">@context.User.Identity?.Name</span>
+                    <button type="submit" class="tg-link"><Icon Name="logout" /> Sign out</button>
+                </form>
+            </Authorized>
+        </AuthorizeView>
+    </aside>
+    <main class="tg-main">@Body</main>
+</div>

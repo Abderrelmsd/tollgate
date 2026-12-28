@@ -1,0 +1,133 @@
+@page "/keys"
+@rendermode InteractiveServer
+@attribute [Authorize]
+@using Passport.Server
+@using Tollgate.Core.Keys
+@inject Caller Who
+@inject IApiKeyService KeyService
+
+<PageTitle>API keys · Tollgate</PageTitle>
+<h1>API keys</h1>
+<p class="tg-muted">A key identifies your account on every call. Keep it secret: we store only a hash, so we cannot show it again.</p>
+
+@if (_issued is not null)
+{
+    <Alert Tone="Tone.Positive">
+        <strong>@_issuedNote</strong> Copy it now; it is shown once.
+        <pre class="tg-code" data-testid="new-key">@_issued</pre>
+    </Alert>
+}
+@if (_error is not null)
+{
+    <Alert Tone="Tone.Negative">@_error</Alert>
+}
+
+<section class="tg-card">
+    <h2>Create a key</h2>
+    <div class="tg-row">
+        <Field Id="keyname" Label="Name" Hint="Where it will be used, for example production.">
+            <input id="keyname" type="text" @bind="_name" @bind:event="oninput" maxlength="60" />
+        </Field>
+        <Button Variant="ButtonVariant.Primary" IconName="plus" Busy="_busy" Disabled="@string.IsNullOrWhiteSpace(_name)" OnClick="CreateAsync">Create key</Button>
+    </div>
+</section>
+
+<section class="tg-card">
+    <h2>Your keys</h2>
+    @if (_keys is null)
+    {
+        <p class="tg-muted">Loading…</p>
+    }
+    else if (_keys.Count == 0)
+    {
+        <p class="tg-muted">No keys yet.</p>
+    }
+    else
+    {
+        <table class="tg-table">
+            <thead><tr><th>Name</th><th>Key</th><th>Created</th><th>Last used</th><th>Status</th><th><span class="tg-sr">Actions</span></th></tr></thead>
+            <tbody>
+            @foreach (var key in _keys)
+            {
+                <tr>
+                    <td>@key.Name</td>
+                    <td><code>@key.Prefix…</code></td>
+                    <td>@key.CreatedAt.ToString("yyyy-MM-dd")</td>
+                    <td>@(key.LastUsedAt?.ToString("yyyy-MM-dd HH:mm") ?? "never")</td>
+                    <td>@if (key.Revoked) { <Badge Tone="Tone.Negative">Revoked</Badge> } else { <Badge Tone="Tone.Positive">Active</Badge> }</td>
+                    <td class="tg-actions">
+                        @if (!key.Revoked)
+                        {
+                            <Button Small="true" Variant="ButtonVariant.Secondary" IconName="refresh" Disabled="_busy" Label="@($"Rotate {key.Name}")" OnClick="() => RotateAsync(key)">Rotate</Button>
+                            @if (_confirmRevoke == key.Id)
+                            {
+                                <Button Small="true" Variant="ButtonVariant.Primary" IconName="check" Disabled="_busy" Label="@($"Confirm revoking {key.Name}")" OnClick="() => RevokeAsync(key)">Confirm</Button>
+                                <Button Small="true" Variant="ButtonVariant.Ghost" Label="Cancel" OnClick="() => _confirmRevoke = null">Cancel</Button>
+                            }
+                            else
+                            {
+                                <Button Small="true" Variant="ButtonVariant.Ghost" IconName="close" Disabled="_busy" Label="@($"Revoke {key.Name}")" OnClick="() => _confirmRevoke = key.Id">Revoke</Button>
+                            }
+                        }
+                    </td>
+                </tr>
+            }
+            </tbody>
+        </table>
+        <p class="tg-muted">Rotating issues a new key and keeps the old one working for @((int)Grace.TotalHours) hours, so you can switch over without downtime.</p>
+    }
+</section>
+
+@code {
+    private static readonly TimeSpan Grace = TimeSpan.FromHours(24);
+
+    private IReadOnlyList<ApiKeyView>? _keys;
+    private string _name = "";
+    private string? _issued, _issuedNote, _error;
+    private Guid? _confirmRevoke;
+    private bool _busy;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync() => _keys = (await KeyService.ListAsync(await Who.TenantAsync()))
+        .OrderByDescending(k => k.CreatedAt).ToList();
+
+    private Task CreateAsync() => Run(async tenant =>
+    {
+        var key = await KeyService.CreateAsync(tenant, _name.Trim());
+        (_issued, _issuedNote) = (key.Plaintext, $"Key “{key.Key.Name}” created.");
+        _name = "";
+    });
+
+    private Task RotateAsync(ApiKeyView key) => Run(async tenant =>
+    {
+        var next = await KeyService.RotateAsync(tenant, key.Id, Grace);
+        (_issued, _issuedNote) = (next.Plaintext, $"“{key.Name}” rotated. The old key stops working in {(int)Grace.TotalHours} hours.");
+    });
+
+    private Task RevokeAsync(ApiKeyView key) => Run(async tenant =>
+    {
+        await KeyService.RevokeAsync(tenant, key.Id);
+        _confirmRevoke = null;
+        (_issued, _issuedNote) = (null, null);
+    });
+
+    private async Task Run(Func<string, Task> action)
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            await action(await Who.TenantAsync());
+            await LoadAsync();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

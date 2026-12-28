@@ -1,0 +1,79 @@
+@page "/"
+@rendermode InteractiveServer
+@attribute [Authorize]
+@inject Caller Who
+@inject Accounts Accts
+@inject IUsageStore Usage
+@inject IInvoiceService Invoices
+@inject IConfiguration Config
+
+<PageTitle>Overview · Tollgate</PageTitle>
+<h1>Overview</h1>
+
+@if (_account is null)
+{
+    <p class="tg-muted">Loading…</p>
+}
+else
+{
+    <div class="tg-grid-3">
+        <section class="tg-card">
+            <h2>Plan</h2>
+            <p class="tg-big">@_plan!.Name <Badge Tone="Tone.Info">@_plan.MonthlyFeeCents.ToString("N0") ¢ / month</Badge></p>
+            <p class="tg-muted">@_plan.RequestsPerMinute calls a minute, @_plan.HardCapCalls.ToString("N0") a month.</p>
+            <a href="/plans">Compare plans</a>
+        </section>
+        <section class="tg-card">
+            <h2>Calls in @_period</h2>
+            <p class="tg-big">@_calls.ToString("N0")</p>
+            <progress value="@_calls" max="@_plan.HardCapCalls" aria-label="Share of the monthly limit used"></progress>
+            <p class="tg-muted">@Percent(_calls, _plan.HardCapCalls) of your monthly limit.</p>
+        </section>
+        <section class="tg-card">
+            <h2>Latest invoice</h2>
+            @if (_invoice is null)
+            {
+                <p class="tg-muted">None yet. The first one is issued after the month ends.</p>
+            }
+            else
+            {
+                <p class="tg-big">@Money(_invoice.TotalCents)</p>
+                <p><Badge Tone="@(_invoice.Status == InvoiceStatus.Paid ? Tone.Positive : Tone.Info)">@_invoice.Status</Badge> for @_invoice.Period</p>
+                <a href="/invoices">All invoices</a>
+            }
+        </section>
+    </div>
+
+    <section class="tg-card">
+        <h2>Make your first call</h2>
+        <p>Create a key under <a href="/keys">API keys</a>, then send it in the <code>X-Api-Key</code> header:</p>
+        <pre class="tg-code">curl -X POST @GatewayUrl/v2/text/stats \
+  -H "X-Api-Key: YOUR_KEY" -H "Content-Type: application/json" \
+  -d '{"text":"Hello there. How are you?"}'</pre>
+        <p class="tg-muted">Add an <code>Idempotency-Key</code> header when you retry a request: a retried call is billed once.</p>
+    </section>
+}
+
+@code {
+    private Core.Accounts.TenantAccount? _account;
+    private Plan? _plan;
+    private decimal _calls;
+    private string _period = "";
+    private InvoiceView? _invoice;
+
+    private string GatewayUrl => Config["Gateway:PublicUrl"] ?? "http://localhost:5200";
+
+    protected override async Task OnInitializedAsync()
+    {
+        var tenant = await Who.TenantAsync();
+        _account = await Accts.GetAsync(tenant);
+        var period = Accts.CurrentPeriod;
+        _period = period.Id;
+        _plan = _account.PlanFor(period);
+        _calls = (await Usage.GetMonthAsync(tenant, period))?.Calls ?? 0;
+        _invoice = (await Invoices.ListAsync(tenant)).FirstOrDefault();
+    }
+
+    private static string Percent(decimal value, long of) => of == 0 ? "0%" : $"{value / of:P0}";
+    private static string Money(long cents) => $"{cents / 100m:0.00} EUR";
+}

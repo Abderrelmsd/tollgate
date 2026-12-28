@@ -1,0 +1,152 @@
+@page "/invoices"
+@rendermode InteractiveServer
+@attribute [Authorize]
+@using Microsoft.Extensions.Options
+@inject Caller Who
+@inject Accounts Accts
+@inject IInvoiceService Service
+@inject NavigationManager Nav
+@inject IOptions<DemoOptions> Demo
+
+<PageTitle>Invoices · Tollgate</PageTitle>
+<h1>Invoices</h1>
+<p class="tg-muted">Every invoice is built from your recorded calls and can be explained line by line. Invoices are issued after the month ends, and issued invoices never change.</p>
+
+@if (_error is not null)
+{
+    <Alert Tone="Tone.Negative">@_error</Alert>
+}
+@if (Demo.Value.Enabled)
+{
+    <Alert Tone="Tone.Info">
+        <strong>Demo mode.</strong> You can issue this month's invoice now instead of waiting for it to end.
+        Calls you make afterwards are recorded as late usage and appear on the next invoice.
+        <Button Small="true" Variant="ButtonVariant.Secondary" Busy="_busy" OnClick="IssueNowAsync">Issue @Accts.CurrentPeriod now</Button>
+    </Alert>
+}
+
+<section class="tg-card">
+    @if (_invoices is null)
+    {
+        <p class="tg-muted">Loading…</p>
+    }
+    else if (_invoices.Count == 0)
+    {
+        <p class="tg-muted">No invoices yet.</p>
+    }
+    else
+    {
+        <table class="tg-table">
+            <thead><tr><th>Invoice</th><th>Period</th><th class="tg-num">Total</th><th>Status</th><th><span class="tg-sr">Actions</span></th></tr></thead>
+            <tbody>
+            @foreach (var inv in _invoices)
+            {
+                <tr class="@(_selected?.Id == inv.Id ? "tg-selected" : "")">
+                    <td>@inv.InvoiceId</td>
+                    <td>@inv.Period</td>
+                    <td class="tg-num">@Money(inv.TotalCents)</td>
+                    <td><Badge Tone="@(inv.Status == InvoiceStatus.Paid ? Tone.Positive : Tone.Info)">@inv.Status</Badge></td>
+                    <td class="tg-actions"><Button Small="true" Variant="ButtonVariant.Secondary" Label="@($"Show {inv.Period}")" OnClick="() => SelectAsync(inv)">Details</Button></td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    }
+</section>
+
+@if (_selected is { } sel)
+{
+    <section class="tg-card" aria-labelledby="invoice-title">
+        <h2 id="invoice-title">@sel.InvoiceId</h2>
+        <table class="tg-table">
+            <thead><tr><th>Description</th><th class="tg-num">Calls</th><th class="tg-num">Amount</th></tr></thead>
+            <tbody>
+            @foreach (var line in sel.Lines)
+            {
+                <tr><td>@line.Description</td><td class="tg-num">@line.Quantity.ToString("N0")</td><td class="tg-num">@Money(line.AmountCents)</td></tr>
+            }
+            </tbody>
+            <tfoot><tr><th colspan="2">Total</th><th class="tg-num">@Money(sel.TotalCents)</th></tr></tfoot>
+        </table>
+
+        <div class="tg-row">
+            <a class="cv-button cv-button--secondary" href="/invoices/@sel.Period/pdf" download><Icon Name="download" /> Download PDF</a>
+            @if (sel.Status != InvoiceStatus.Paid)
+            {
+                <Button Variant="ButtonVariant.Primary" IconName="send" Busy="_busy" OnClick="() => PayAsync(sel)">Pay now</Button>
+                @if (Demo.Value.Enabled)
+                {
+                    <Button Variant="ButtonVariant.Ghost" Busy="_busy" OnClick="() => MarkPaidAsync(sel)">Mark paid (demo)</Button>
+                }
+            }
+            <Button Variant="ButtonVariant.Ghost" IconName="search" Busy="_busy" OnClick="() => ExplainAsync(sel)">Explain this invoice</Button>
+        </div>
+
+        @if (_explanation is { } ex)
+        {
+            <Alert Tone="@(ex.Matches ? Tone.Positive : Tone.Negative)">
+                @if (ex.Matches)
+                {
+                    <span>Rebuilt from <strong>@ex.Events.Count.ToString("N0")</strong> recorded calls: the result matches this invoice to the cent.</span>
+                }
+                else
+                {
+                    <span>The rebuilt total (@Money(ex.Rebuilt.TotalCents)) differs from the issued one (@Money(ex.IssuedTotalCents)). This should never happen: please report it.</span>
+                }
+            </Alert>
+        }
+    </section>
+}
+
+@code {
+    private IReadOnlyList<InvoiceView>? _invoices;
+    private InvoiceView? _selected;
+    private InvoiceExplanation? _explanation;
+    private string? _error;
+    private bool _busy;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _invoices = await Service.ListAsync(await Who.TenantAsync());
+        if (_selected is not null) _selected = _invoices.FirstOrDefault(i => i.Id == _selected.Id);
+    }
+
+    private Task SelectAsync(InvoiceView inv)
+    {
+        (_selected, _explanation) = (inv, null);
+        return Task.CompletedTask;
+    }
+
+    private Task IssueNowAsync() => Run(async tenant =>
+        _selected = await Service.IssueAsync(tenant, Accts.CurrentPeriod, allowOpenPeriod: true));
+
+    private Task ExplainAsync(InvoiceView inv) => Run(async tenant =>
+        _explanation = await Service.ExplainAsync(tenant, BillingPeriod.Parse(inv.Period)));
+
+    private Task MarkPaidAsync(InvoiceView inv) => Run(async tenant =>
+        _selected = await Service.MarkPaidAsync(tenant, BillingPeriod.Parse(inv.Period), "demo-payment"));
+
+    private Task PayAsync(InvoiceView inv) => Run(async tenant =>
+    {
+        var back = new Uri(Nav.ToAbsoluteUri("/invoices").ToString());
+        var url = await Service.RequestPaymentAsync(tenant, BillingPeriod.Parse(inv.Period), back, back);
+        Nav.NavigateTo(url.ToString(), forceLoad: true);
+    });
+
+    private async Task Run(Func<string, Task> action)
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            await action(await Who.TenantAsync());
+            await LoadAsync();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { _error = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private static string Money(long cents) => $"{cents / 100m:0.00} EUR";
+}

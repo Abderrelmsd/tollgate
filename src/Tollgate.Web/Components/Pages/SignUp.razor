@@ -1,0 +1,70 @@
+@page "/signup"
+@layout PlainLayout
+@inject AccountOnboarding Onboarding
+@inject NavigationManager Nav
+
+<PageTitle>Create account · Tollgate</PageTitle>
+
+<section class="tg-card tg-narrow">
+    <h1>Create your account</h1>
+    <p class="tg-muted">You start on the Free plan: 1,000 calls a month, no card needed.</p>
+
+    @if (_error is not null)
+    {
+        <Alert Tone="Tone.Negative">@_error</Alert>
+    }
+
+    <EditForm Model="Input" FormName="signup" OnValidSubmit="SignUpAsync" method="post">
+        <AntiforgeryToken />
+        <Field Id="company" Label="Company" Hint="Becomes your company id, used to sign in.">
+            <InputText id="company" @bind-Value="Input.Company" autocomplete="organization" />
+        </Field>
+        <Field Id="name" Label="Your name">
+            <InputText id="name" @bind-Value="Input.Name" autocomplete="name" />
+        </Field>
+        <Field Id="email" Label="Email">
+            <InputText id="email" type="email" @bind-Value="Input.Email" autocomplete="email" />
+        </Field>
+        <Field Id="password" Label="Password" Hint="At least 12 characters.">
+            <InputText id="password" type="password" @bind-Value="Input.Password" autocomplete="new-password" />
+        </Field>
+        <Button Type="submit" Variant="ButtonVariant.Primary" IconName="plus">Create account</Button>
+    </EditForm>
+
+    <p class="tg-muted">Already have an account? <a href="/login">Sign in</a>.</p>
+</section>
+
+@code {
+    [CascadingParameter] private HttpContext? Http { get; set; }
+    [SupplyParameterFromForm] private SignUpInput Input { get; set; } = new();
+
+    private string? _error;
+
+    private async Task SignUpAsync()
+    {
+        if (Http is null) return;
+        try
+        {
+            var done = await Onboarding.SignUpAsync(Input.Company, Input.Name, Input.Email, Input.Password, Http.RequestAborted);
+            await Http.SignInAsync(WebComposition.CookieScheme, AccountOnboarding.PrincipalFor(done.TenantId, done.PrincipalId, done.Name));
+            Nav.NavigateTo("/", forceLoad: true);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            _error = ex.Message;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Passport rejects weak passwords and bad addresses with its own exceptions; show them as they are.
+            _error = ex.Message;
+        }
+    }
+
+    private sealed class SignUpInput
+    {
+        public string Company { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string Email { get; set; } = "";
+        public string Password { get; set; } = "";
+    }
+}

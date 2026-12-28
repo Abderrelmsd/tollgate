@@ -1,0 +1,6 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Tollgate.Core/Tollgate.Core.csproj" />
+    <Project Path="src/Tollgate.Migrator/Tollgate.Migrator.csproj" />
+  </Folder>
+</Solution>

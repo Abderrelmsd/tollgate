@@ -1,0 +1,66 @@
+@* A small accessible SVG bar chart. Canvas has no charts, so this lives here. *@
+<figure class="tg-chart">
+    <svg viewBox="0 0 @Width @Height" role="img" aria-labelledby="@TitleId @DescId" preserveAspectRatio="xMidYMid meet">
+        <title id="@TitleId">@Title</title>
+        <desc id="@DescId">@Description</desc>
+        @foreach (var tick in Ticks())
+        {
+            var y = YFor(tick);
+            <line x1="@Left" x2="@(Width - 8)" y1="@N(y)" y2="@N(y)" class="tg-grid" />
+            @Text(Left - 6, y + 4, "end", Format(tick))
+        }
+        @for (var i = 0; i < Bars.Count; i++)
+        {
+            var bar = Bars[i];
+            var x = Left + i * Step + Step * 0.15m;
+            var h = Max == 0 ? 0 : bar.Value / Max * PlotHeight;
+            <g>
+                <title>@bar.Label: @bar.Value.ToString("N0")</title>
+                <rect x="@N(x)" y="@N(Top + PlotHeight - h)" width="@N(Step * 0.7m)" height="@N(h)" rx="2" class="tg-bar @(bar.Value == 0 ? "tg-bar-empty" : "")" />
+                @if (ShowLabel(i))
+                {
+                    @Text(x + Step * 0.35m, Height - 6, "middle", bar.Label)
+                }
+            </g>
+        }
+    </svg>
+</figure>
+
+@code {
+    public sealed record Bar(string Label, decimal Value);
+
+    [Parameter, EditorRequired] public IReadOnlyList<Bar> Bars { get; set; } = [];
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter] public string Description { get; set; } = "";
+
+    private const int Width = 640, Height = 220, Left = 44, Top = 10, Bottom = 24;
+    private static int PlotHeight => Height - Top - Bottom;
+    private readonly string _id = Guid.NewGuid().ToString("N")[..8];
+    private string TitleId => $"t{_id}";
+    private string DescId => $"d{_id}";
+    private decimal Max => Bars.Count == 0 ? 0 : Nice(Bars.Max(b => b.Value));
+    private decimal Step => Bars.Count == 0 ? 0 : (Width - Left - 8m) / Bars.Count;
+
+    /// <summary>SVG labels. Razor reserves a bare &lt;text&gt; tag, so they are written as encoded markup.</summary>
+    private static MarkupString Text(decimal x, decimal y, string anchor, string value) =>
+        new(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"<text x=\"{x:0.##}\" y=\"{y:0.##}\" class=\"tg-axis\" text-anchor=\"{anchor}\">{System.Net.WebUtility.HtmlEncode(value)}</text>"));
+
+    /// <summary>Coordinates are written with the invariant culture: a comma decimal separator would break the SVG.</summary>
+    internal static string N(decimal v) => v.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+
+    private decimal YFor(decimal v) => Max == 0 ? Top + PlotHeight : Top + PlotHeight - v / Max * PlotHeight;
+    private IEnumerable<decimal> Ticks() => Max == 0 ? [0m] : [0m, Max / 2, Max];
+    private bool ShowLabel(int i) => Bars.Count <= 12 || i % Math.Max(1, Bars.Count / 8) == 0;
+    private static string Format(decimal v) => v >= 1000 ? $"{v / 1000:0.#}k" : v.ToString("0");
+
+    /// <summary>Rounds the axis maximum up to 1, 2, 5 or 10 times a power of ten, so ticks read cleanly.</summary>
+    internal static decimal Nice(decimal max)
+    {
+        if (max <= 0) return 0;
+        var pow = (decimal)Math.Pow(10, Math.Floor(Math.Log10((double)max)));
+        foreach (var m in new[] { 1m, 2m, 5m, 10m })
+            if (max <= m * pow) return m * pow;
+        return 10 * pow;
+    }
+}
